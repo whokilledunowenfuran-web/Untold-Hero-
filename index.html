@@ -1,0 +1,1669 @@
+<!DOCTYPE html>
+
+<html lang="ja">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<meta name="robots" content="noindex,nofollow">
+
+<meta name="referrer" content="no-referrer">
+
+<title>OC ARCHIVE</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{
+
+ margin:0;
+
+ background:#101319;
+
+ color:#e5eaf2;
+
+ font:16px/1.6 system-ui,sans-serif;
+
+}
+
+header{
+
+ padding:24px;
+
+ background:#1a202a;
+
+ border-bottom:1px solid #394453;
+
+}
+
+header h1{margin:0;letter-spacing:.16em}
+
+small{color:#a6b5c9}
+
+main{max-width:1000px;margin:auto;padding:16px}
+
+button,input,textarea{
+
+ font:inherit;
+
+ color:inherit;
+
+ background:#202a38;
+
+ border:1px solid #465568;
+
+ border-radius:8px;
+
+ padding:10px;
+
+ min-height:44px;
+
+}
+
+button{cursor:pointer}
+
+button:disabled{opacity:.5}
+
+input:not([type=checkbox]),textarea{
+
+ width:100%;
+
+ background:#151b24;
+
+}
+
+textarea{min-height:120px}
+
+label{display:block;margin:12px 0 4px}
+
+input[type=checkbox]{
+
+ min-height:auto;
+
+ width:20px;
+
+ height:20px;
+
+ vertical-align:middle;
+
+}
+
+input[type=color]{max-width:80px;padding:3px}
+
+.row,nav{
+
+ display:flex;
+
+ flex-wrap:wrap;
+
+ gap:8px;
+
+ align-items:center;
+
+ margin:12px 0;
+
+}
+
+.row>*{min-width:0}
+
+.panel,article{
+
+ background:#1a202a;
+
+ border:1px solid #354152;
+
+ border-radius:12px;
+
+ padding:16px;
+
+ margin:12px 0;
+
+ overflow-wrap:anywhere;
+
+}
+
+article{border-left:5px solid var(--accent,#80cfff)}
+
+h2,h3{margin:0 0 12px}
+
+h2{color:var(--accent,#80cfff)}
+
+p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.grid{
+
+ display:grid;
+
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));
+
+ gap:12px;
+
+}
+
+.grid article{margin:0}
+
+img{
+
+ max-width:100%;
+
+ max-height:440px;
+
+ object-fit:contain;
+
+ border-radius:8px;
+
+}
+
+.thumb{
+
+ width:100%;
+
+ height:180px;
+
+ object-fit:contain;
+
+ background:#11161d;
+
+}
+
+.danger{background:#592d38}
+
+.active{
+
+ border-color:var(--accent,#80cfff);
+
+ background:#344458;
+
+}
+
+#msg{
+
+ position:sticky;
+
+ top:0;
+
+ z-index:2;
+
+ background:#101319;
+
+ color:#a8ddff;
+
+ margin:0;
+
+ padding:8px;
+
+ white-space:pre-wrap;
+
+ overflow-wrap:anywhere;
+
+}
+
+#msg:empty{display:none}
+
+details{
+
+ padding:12px;
+
+ background:#151b24;
+
+ border-radius:8px;
+
+}
+
+summary{cursor:pointer}
+
+a{color:#a8ddff}
+
+[hidden]{display:none!important}
+
+</style>
+
+</head>
+
+<body>
+
+<header>
+
+<h1>OC ARCHIVE</h1>
+
+<small>ORIGINAL CHARACTER DATABASE / VERSION 0.2.0</small>
+
+</header>
+
+<main>
+
+<div id="msg" role="status"></div>
+
+<div id="app">接続中…</div>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<script src="config.js"></script>
+
+<script>
+
+'use strict';
+
+const app=document.getElementById('app');
+
+const msg=document.getElementById('msg');
+
+let db,user;
+
+let characters=[],current=null;
+
+let forms=[],sections=[],images=[];
+
+let tab='PROFILE',editing=false;
+
+let queue=Promise.resolve();
+
+let pending=new Map();
+
+let failures=new Map();
+
+const fields={
+
+ name:'名前',
+
+ real_name:'本名',
+
+ species:'種族',
+
+ gender:'性別',
+
+ description:'基本設定'
+
+};
+
+const bucket='character-images';
+
+function el(tag,text,cls){
+
+ const n=document.createElement(tag);
+
+ if(text!=null)n.textContent=text;
+
+ if(cls)n.className=cls;
+
+ return n;
+
+}
+
+function button(text,fn,cls){
+
+ const b=el('button',text,cls);
+
+ b.type='button';
+
+ b.onclick=async()=>{
+
+  if(b.disabled)return;
+
+  b.disabled=true;
+
+  try{await fn()}
+
+  catch(e){error(e)}
+
+  finally{b.disabled=false}
+
+ };
+
+ return b;
+
+}
+
+function note(s){
+
+ msg.textContent=s;
+
+}
+
+function error(e){
+
+ note('エラー：'+(e.message||e)+(e.code?' / '+e.code:''));
+
+ console.error(e);
+
+}
+
+async function result(q){
+
+ const r=await q;
+
+ if(r.error)throw r.error;
+
+ return r.data;
+
+}
+
+function color(c){
+
+ return /^#[0-9a-f]{6}$/i.test(c||'')?c:'#80cfff';
+
+}
+
+function accent(c){
+
+ app.style.setProperty('--accent',color(c));
+
+}
+
+function clear(){
+
+ app.replaceChildren();
+
+}
+
+function row(parent,...nodes){
+
+ const r=el('div',null,'row');
+
+ r.append(...nodes);
+
+ parent.append(r);
+
+ return r;
+
+}
+
+function input(parent,label,value,change,type='text'){
+
+ const l=el('label',label);
+
+ const i=el(type==='textarea'?'textarea':'input');
+
+ if(type!=='textarea')i.type=type;
+
+ i.value=value??'';
+
+ l.append(i);
+
+ parent.append(l);
+
+ if(typeof change==='function'){
+
+  i.addEventListener('input',()=>change(i.value));
+
+ }
+
+ return i;
+
+}
+
+function check(parent,label,value,change){
+
+ const l=el('label');
+
+ const i=el('input');
+
+ i.type='checkbox';
+
+ i.checked=!!value;
+
+ l.append(i,document.createTextNode(' '+label));
+
+ parent.append(l);
+
+ i.onchange=()=>change(i.checked);
+
+ return i;
+
+}
+
+function info(parent,label,value){
+
+ if(String(value??'').trim()){
+
+  parent.append(el('small',label),el('p',value));
+
+ }
+
+}
+
+function schedule(table,id,patch){
+
+ const key=table+':'+id;
+
+ const old=pending.get(key);
+
+ if(old)clearTimeout(old.timer);
+
+ const entry={
+
+  table,id,
+
+  patch:{
+
+   ...(failures.get(key)?.patch||{}),
+
+   ...(old?.patch||{}),
+
+   ...patch
+
+  }
+
+ };
+
+ failures.delete(key);
+
+ entry.timer=setTimeout(()=>send(key),700);
+
+ pending.set(key,entry);
+
+ note('未保存の変更…');
+
+}
+
+function send(key){
+
+ const entry=pending.get(key);
+
+ if(!entry)return;
+
+ clearTimeout(entry.timer);
+
+ pending.delete(key);
+
+ queue=queue.then(async()=>{
+
+  try{
+
+   await result(
+
+    db.from(entry.table)
+
+    .update(entry.patch)
+
+    .eq('id',entry.id)
+
+    .select('id').single()
+
+   );
+
+   failures.delete(key);
+
+   if(!pending.size&&!failures.size){
+
+    note('保存済み');
+
+   }
+
+  }catch(e){
+
+   failures.set(key,entry);
+
+   error(e);
+
+  }
+
+ });
+
+}
+
+async function flush(){
+
+ for(const key of [...pending.keys()])send(key);
+
+ await queue;
+
+ if(failures.size){
+
+  throw Error('未保存の変更があります。再試行してください。');
+
+ }
+
+}
+
+async function retry(){
+
+ for(const [key,entry] of [...failures]){
+
+  if(!pending.has(key))pending.set(key,entry);
+
+  failures.delete(key);
+
+ }
+
+ await flush();
+
+}
+
+window.addEventListener('beforeunload',e=>{
+
+ if(pending.size||failures.size){
+
+  e.preventDefault();
+
+  e.returnValue='';
+
+ }
+
+});
+
+async function login(){
+
+ clear();
+
+ accent();
+
+ const p=el('section',null,'panel');
+
+ p.append(el('h2','ACCESS AUTHENTICATION'));
+
+ const email=input(p,'メールアドレス','','','email');
+
+ const pw=input(p,'パスワード','','','password');
+
+ p.append(button('ログイン',async()=>{
+
+  note('ログイン中…');
+
+  await result(db.auth.signInWithPassword({
+
+   email:email.value.trim(),
+
+   password:pw.value
+
+  }));
+
+  await start();
+
+ }));
+
+ app.append(p);
+
+}
+
+async function start(){
+
+ const s=await result(db.auth.getSession());
+
+ user=s.session?.user;
+
+ if(!user)return login();
+
+ await list();
+
+}
+
+async function list(){
+
+ await flush();
+
+ current=null;
+
+ editing=false;
+
+ characters=await result(
+
+  db.from('characters')
+
+  .select('*')
+
+  .eq('owner_id',user.id)
+
+  .order('created_at')
+
+ );
+
+ clear();
+
+ accent();
+
+ note('');
+
+ row(app,
+
+  button('＋ 新規キャラクター',async()=>{
+
+   const name=prompt('キャラクター名');
+
+   if(!name?.trim())return;
+
+   const c=await result(
+
+    db.from('characters').insert({
+
+     name:name.trim(),
+
+     owner_id:user.id,
+
+     visibility:'private'
+
+    }).select('*').single()
+
+   );
+
+   await open(c.id,true);
+
+  }),
+
+  button('更新',list),
+
+  button('ログアウト',async()=>{
+
+   await result(db.auth.signOut());
+
+   user=null;
+
+   await login();
+
+  })
+
+ );
+
+ const search=input(app,'検索','',null,'search');
+
+ const grid=el('div',null,'grid');
+
+ app.append(grid);
+
+ const allImages=await result(
+
+  db.from('character_images')
+
+  .select('*')
+
+  .order('sort_order')
+
+ );
+
+ function render(){
+
+  grid.replaceChildren();
+
+  for(const c of characters.filter(c=>
+
+   Object.keys(fields).some(k=>
+
+    String(c[k]||'').toLowerCase()
+
+    .includes(search.value.toLowerCase())
+
+   )
+
+  )){
+
+   const card=el('article');
+
+   card.style.setProperty('--accent',color(c.theme_color));
+
+   const pics=allImages.filter(i=>i.character_id===c.id);
+
+   const pic=pics.find(i=>i.is_main)||pics[0];
+
+   if(pic){
+
+    const img=el('img',null,'thumb');
+
+    img.alt=pic.caption||c.name;
+
+    card.append(img);
+
+    signed(pic.storage_path)
+
+     .then(url=>img.src=url)
+
+     .catch(()=>img.remove());
+
+   }
+
+   card.append(el('h2',c.name));
+
+   info(card,'種族',c.species);
+
+   card.append(
+
+    el('small',c.is_shared?'限定公開中':'非公開'),
+
+    button('詳細を見る',()=>open(c.id))
+
+   );
+
+   grid.append(card);
+
+  }
+
+  if(!grid.children.length){
+
+   grid.append(el('p','キャラクターがありません。'));
+
+  }
+
+ }
+
+ search.oninput=render;
+
+ render();
+
+}
+
+async function signed(path){
+
+ const d=await result(
+
+  db.storage.from(bucket).createSignedUrl(path,900)
+
+ );
+
+ return d.signedUrl;
+
+}
+
+async function open(id,edit=false){
+
+ await flush();
+
+ const data=await Promise.all([
+
+  result(
+
+   db.from('characters').select('*').eq('id',id).single()
+
+  ),
+
+  ...[
+
+   'character_forms',
+
+   'character_sections',
+
+   'character_images'
+
+  ].map(t=>result(
+
+   db.from(t).select('*')
+
+   .eq('character_id',id)
+
+   .order('sort_order').order('id')
+
+  ))
+
+ ]);
+
+ [current,forms,sections,images]=data;
+
+ editing=edit;
+
+ tab='PROFILE';
+
+ detail();
+
+}
+
+function patch(obj,table,key,value){
+
+ obj[key]=value;
+
+ schedule(table,obj.id,{[key]:value});
+
+}
+
+function detail(){
+
+ clear();
+
+ accent(current.theme_color);
+
+ row(app,
+
+  button('← 一覧',list),
+
+  button(editing?'閲覧モード':'編集モード',async()=>{
+
+   await flush();
+
+   editing=!editing;
+
+   detail();
+
+  }),
+
+  button('保存／再試行',retry)
+
+ );
+
+ app.append(
+
+  el('small','CHARACTER FILE'),
+
+  el('h2',current.name)
+
+ );
+
+ const nav=el('nav');
+
+ for(const t of ['PROFILE','FORMS','GALLERY','DETAILS','SHARE']){
+
+  nav.append(button(t,async()=>{
+
+   await flush();
+
+   tab=t;
+
+   detail();
+
+  },tab===t?'active':''));
+
+ }
+
+ app.append(nav);
+
+ const p=el('section',null,'panel');
+
+ app.append(p);
+
+ if(tab==='PROFILE')profile(p);
+
+ if(tab==='FORMS')children(p,forms,'character_forms');
+
+ if(tab==='DETAILS')children(p,sections,'character_sections');
+
+ if(tab==='GALLERY')gallery(p);
+
+ if(tab==='SHARE')share(p);
+
+}
+
+function profile(p){
+
+ if(editing){
+
+  for(const [k,label] of Object.entries(fields)){
+
+   input(p,label,current[k],v=>{
+
+    if(k==='name'&&!v.trim()){
+
+     note('名前は必須です');
+
+     return;
+
+    }
+
+    patch(current,'characters',k,v);
+
+   },k==='description'?'textarea':'text');
+
+  }
+
+  const hex=input(
+
+   p,'テーマカラー（HEX）',
+
+   color(current.theme_color),
+
+   v=>{
+
+    if(/^#[0-9a-f]{6}$/i.test(v)){
+
+     patch(current,'characters','theme_color',v);
+
+     accent(v);
+
+     picker.value=v;
+
+     preview.style.background=v;
+
+    }
+
+   }
+
+  );
+
+  const picker=input(
+
+   p,'色を選択',
+
+   color(current.theme_color),
+
+   v=>{
+
+    hex.value=v;
+
+    patch(current,'characters','theme_color',v);
+
+    accent(v);
+
+    preview.style.background=v;
+
+   },'color'
+
+  );
+
+  const preview=el('div');
+
+  preview.style.cssText=
+
+   'height:40px;border-radius:8px;background:'
+
+   +color(current.theme_color);
+
+  p.append(preview);
+
+  p.append(button('キャラクターを削除',async()=>{
+
+   if(!confirm('キャラクターと画像を削除しますか？'))return;
+
+   await flush();
+
+   if(images.length){
+
+    await result(
+
+     db.storage.from(bucket)
+
+     .remove(images.map(i=>i.storage_path))
+
+    );
+
+   }
+
+   await result(
+
+    db.from('characters').delete()
+
+    .eq('id',current.id).select('id').single()
+
+   );
+
+   await list();
+
+  },'danger'));
+
+ }else{
+
+  for(const [k,label] of Object.entries(fields)){
+
+   if(k!=='name')info(p,label,current[k]);
+
+  }
+
+  const pic=images.find(i=>i.is_main)||images[0];
+
+  if(pic)showImage(p,pic);
+
+ }
+
+}
+
+function showImage(p,i){
+
+ const img=el('img');
+
+ img.alt=i.caption||'キャラクター画像';
+
+ p.append(img);
+
+ signed(i.storage_path)
+
+ .then(url=>img.src=url)
+
+ .catch(()=>{
+
+  img.remove();
+
+  p.append(el('small','画像の取得に失敗しました'));
+
+ });
+
+ if(i.caption)p.append(el('p',i.caption));
+
+}
+
+async function move(arr,index,dir,table){
+
+ await flush();
+
+ const j=index+dir;
+
+ if(j<0||j>=arr.length)return;
+
+ [arr[index],arr[j]]=[arr[j],arr[index]];
+
+ for(let n=0;n<arr.length;n++){
+
+  arr[n].sort_order=n;
+
+  await result(
+
+   db.from(table)
+
+   .update({sort_order:n})
+
+   .eq('id',arr[n].id)
+
+   .select('id').single()
+
+  );
+
+ }
+
+ detail();
+
+}
+
+function children(p,arr,table){
+
+ const form=table==='character_forms';
+
+ const title=form?'name':'title';
+
+ const content=form?'appearance':'content';
+
+ if(editing){
+
+  p.append(button(
+
+   form?'＋ 形態追加':'＋ 設定項目追加',
+
+   async()=>{
+
+    await flush();
+
+    const name=prompt(form?'形態名':'項目名');
+
+    if(!name?.trim())return;
+
+    const v={
+
+     character_id:current.id,
+
+     [title]:name.trim(),
+
+     sort_order:arr.length,
+
+     is_public:false
+
+    };
+
+    if(!form)v.is_spoiler=name.trim()==='過去';
+
+    arr.push(await result(
+
+     db.from(table).insert(v).select('*').single()
+
+    ));
+
+    detail();
+
+   }
+
+  ));
+
+ }
+
+ for(const [index,obj] of arr.entries()){
+
+  const a=el('article');
+
+  p.append(a);
+
+  if(editing){
+
+   input(a,'名称',obj[title],v=>{
+
+    if(v.trim())patch(obj,table,title,v);
+
+   });
+
+   input(a,'内容',obj[content],v=>
+
+    patch(obj,table,content,v),'textarea'
+
+   );
+
+   check(a,'限定公開に含める',obj.is_public,v=>
+
+    patch(obj,table,'is_public',v)
+
+   );
+
+   if(!form){
+
+    check(a,'ネタバレ折りたたみ',obj.is_spoiler,v=>
+
+     patch(obj,table,'is_spoiler',v)
+
+    );
+
+   }
+
+   row(a,
+
+    button('↑',()=>move(arr,index,-1,table)),
+
+    button('↓',()=>move(arr,index,1,table)),
+
+    button('削除',async()=>{
+
+     if(!confirm('削除しますか？'))return;
+
+     await flush();
+
+     await result(
+
+      db.from(table).delete()
+
+      .eq('id',obj.id).select('id').single()
+
+     );
+
+     arr.splice(index,1);
+
+     detail();
+
+    },'danger')
+
+   );
+
+  }else{
+
+   if(!String(obj[content]||'').trim()){
+
+    a.remove();
+
+    continue;
+
+   }
+
+   if(obj.is_spoiler){
+
+    const d=el('details');
+
+    d.append(
+
+     el('summary',obj[title]+'（ネタバレ）'),
+
+     el('p',obj[content])
+
+    );
+
+    a.append(d);
+
+   }else{
+
+    a.append(
+
+     el('h3',obj[title]),
+
+     el('p',obj[content])
+
+    );
+
+   }
+
+  }
+
+ }
+
+}
+
+function gallery(p){
+
+ if(editing){
+
+  const f=el('input');
+
+  f.type='file';
+
+  f.accept='image/png,image/jpeg,image/webp';
+
+  f.multiple=true;
+
+  p.append(f,button('画像をアップロード',async()=>{
+
+   await flush();
+
+   for(const file of f.files){
+
+    const ext={
+
+     'image/png':'png',
+
+     'image/jpeg':'jpg',
+
+     'image/webp':'webp'
+
+    }[file.type];
+
+    if(!ext||file.size>10*1024*1024){
+
+     throw Error('PNG/JPEG/WebP、10MB以下の画像を選択してください');
+
+    }
+
+    const path=
+
+     `${user.id}/${current.id}/${crypto.randomUUID()}.${ext}`;
+
+    await result(
+
+     db.storage.from(bucket)
+
+     .upload(path,file,{contentType:file.type})
+
+    );
+
+    try{
+
+     images.push(await result(
+
+      db.from('character_images').insert({
+
+       character_id:current.id,
+
+       storage_path:path,
+
+       sort_order:images.length,
+
+       is_main:!images.length,
+
+       is_public:false
+
+      }).select('*').single()
+
+     ));
+
+    }catch(e){
+
+     await db.storage.from(bucket).remove([path]);
+
+     throw e;
+
+    }
+
+   }
+
+   detail();
+
+  }));
+
+ }
+
+ const grid=el('div',null,'grid');
+
+ p.append(grid);
+
+ for(const [index,i] of images.entries()){
+
+  const a=el('article');
+
+  grid.append(a);
+
+  showImage(a,i);
+
+  if(i.is_main)a.append(el('small','MAIN IMAGE'));
+
+  if(editing){
+
+   input(a,'キャプション',i.caption,v=>
+
+    patch(i,'character_images','caption',v)
+
+   );
+
+   row(a,
+
+    button('メインに設定',async()=>{
+
+     await flush();
+
+     await result(
+
+      db.from('character_images')
+
+      .update({is_main:false})
+
+      .eq('character_id',current.id)
+
+     );
+
+     await result(
+
+      db.from('character_images')
+
+      .update({is_main:true})
+
+      .eq('id',i.id).select('id').single()
+
+     );
+
+     images.forEach(x=>x.is_main=x.id===i.id);
+
+     detail();
+
+    }),
+
+    button('↑',()=>move(images,index,-1,'character_images')),
+
+    button('↓',()=>move(images,index,1,'character_images')),
+
+    button('削除',async()=>{
+
+     if(!confirm('画像を削除しますか？'))return;
+
+     await flush();
+
+     await result(
+
+      db.storage.from(bucket).remove([i.storage_path])
+
+     );
+
+     await result(
+
+      db.from('character_images').delete()
+
+      .eq('id',i.id).select('id').single()
+
+     );
+
+     images.splice(index,1);
+
+     detail();
+
+    },'danger')
+
+   );
+
+  }
+
+ }
+
+}
+
+function share(p){
+
+ p.append(
+
+  el('h3','限定公開'),
+
+  el('p','URLを知っている人が閲覧できます。画像はこのバージョンでは非公開です。')
+
+ );
+
+ check(p,'限定公開を有効にする',current.is_shared,async v=>{
+
+  try{
+
+   await flush();
+
+   if(!current.share_token){
+
+    current.share_token=crypto.randomUUID();
+
+   }
+
+   await result(
+
+    db.from('characters').update({
+
+     is_shared:v,
+
+     share_token:current.share_token
+
+    }).eq('id',current.id).select('id').single()
+
+   );
+
+   current.is_shared=v;
+
+   detail();
+
+  }catch(e){
+
+   error(e);
+
+   detail();
+
+  }
+
+ });
+
+ for(const [k,label] of Object.entries(fields)){
+
+  if(k==='name')continue;
+
+  check(p,label+'を公開',current.public_fields?.[k],v=>{
+
+   current.public_fields={
+
+    ...current.public_fields,
+
+    [k]:v
+
+   };
+
+   schedule('characters',current.id,{
+
+    public_fields:current.public_fields
+
+   });
+
+  });
+
+ }
+
+ if(current.is_shared&&current.share_token){
+
+  const u=new URL(location.href);
+
+  u.search='';
+
+  u.hash='';
+
+  u.searchParams.set('share',current.share_token);
+
+  const i=input(p,'共有URL',u.href);
+
+  i.readOnly=true;
+
+  row(p,
+
+   button('URLをコピー',async()=>{
+
+    await flush();
+
+    try{
+
+     await navigator.clipboard.writeText(u.href);
+
+     note('コピーしました');
+
+    }catch{
+
+     i.select();
+
+     note('URLを長押ししてコピーしてください');
+
+    }
+
+   }),
+
+   button('公開ページを開く',async()=>{
+
+    await flush();
+
+    location.href=u.href;
+
+   }),
+
+   button('URLを再発行',async()=>{
+
+    if(!confirm('以前のURLは無効になります。'))return;
+
+    await flush();
+
+    const token=crypto.randomUUID();
+
+    await result(
+
+     db.from('characters')
+
+     .update({share_token:token})
+
+     .eq('id',current.id).select('id').single()
+
+    );
+
+    current.share_token=token;
+
+    detail();
+
+   })
+
+  );
+
+ }
+
+ p.append(el('p','形態・自由設定の公開チェックは各編集タブにあります。'));
+
+}
+
+async function shared(token){
+
+ clear();
+
+ if(!/^[0-9a-f-]{36}$/i.test(token)){
+
+  throw Error('無効なURLです');
+
+ }
+
+ const c=await result(
+
+  db.rpc('get_shared_character',{token})
+
+ );
+
+ if(!c){
+
+  app.append(el('p','公開されていないか、URLが無効です。'));
+
+  return;
+
+ }
+
+ accent(c.theme_color);
+
+ app.append(
+
+  el('small','SHARED CHARACTER FILE'),
+
+  el('h2',c.name)
+
+ );
+
+ const p=el('section',null,'panel');
+
+ app.append(p);
+
+ for(const [k,label] of Object.entries(fields)){
+
+  if(k!=='name')info(p,label,c[k]);
+
+ }
+
+ for(const f of c.forms||[]){
+
+  const a=el('article');
+
+  a.append(
+
+   el('h3',f.name),
+
+   el('p',f.appearance||'')
+
+  );
+
+  app.append(a);
+
+ }
+
+ for(const s of c.sections||[]){
+
+  const a=el('article');
+
+  if(s.is_spoiler){
+
+   const d=el('details');
+
+   d.append(
+
+    el('summary',s.title+'（ネタバレ）'),
+
+    el('p',s.content||'')
+
+   );
+
+   a.append(d);
+
+  }else{
+
+   a.append(
+
+    el('h3',s.title),
+
+    el('p',s.content||'')
+
+   );
+
+  }
+
+  app.append(a);
+
+ }
+
+ note('');
+
+}
+
+(async()=>{
+
+ try{
+
+  db=supabase.createClient(
+
+   CONFIG.SUPABASE_URL,
+
+   CONFIG.SUPABASE_KEY
+
+  );
+
+  const token=new URLSearchParams(location.search).get('share');
+
+  if(token){
+
+   await shared(token);
+
+  }else{
+
+   await start();
+
+  }
+
+ }catch(e){
+
+  error(e);
+
+  app.append(button('再読み込み',()=>location.reload()));
+
+ }
+
+})();
+
+</script>
+
+</body>
+
+</html>
