@@ -1,24 +1,55 @@
 const CONFIG = {
 
-    SUPABASE_URL: "https://rmsibxxrduywlaqoaunm.supabase.co",
+ SUPABASE_URL: "https://rmsibxxrduywlaqoaunm.supabase.co",
 
-    SUPABASE_KEY: "sb_publishable_eu_javbMP7p7GOrFaWRhVw_dwK30GgR"
+ SUPABASE_KEY: "sb_publishable_eu_javbMP7p7GOrFaWRhVw_dwK30GgR"
 
 };
 
 window.addEventListener('load',()=>{
 
- const script=document.createElement('script');
+ function loadScript(src){
 
- script.src='image-share.js?v=021';
+  return new Promise((resolve,reject)=>{
 
- script.onerror=()=>{
+   const script=document.createElement('script');
 
-  console.error('追加機能の読み込みに失敗しました');
+   script.src=src;
 
- };
+   script.onload=resolve;
 
- document.body.append(script);
+   script.onerror=()=>reject(
+
+    Error(src+' の読み込みに失敗しました')
+
+   );
+
+   document.body.append(script);
+
+  });
+
+ }
+
+ async function load(){
+
+  await loadScript('image-share.js?v=021');
+
+  await loadScript('archive.js?v=030');
+
+ }
+
+ load().catch(e=>{
+
+  console.error(e);
+
+  const msg=document.getElementById('msg');
+
+  if(msg){
+
+   msg.textContent=e.message;
+
+  }
+
+ });
 
 });
-
